@@ -1,0 +1,4 @@
+# Icon nao consta no GitHub Linguist (verificado na construcao do
+# ARA 397); sem linguist-language para nao rotular errado. O nucleo
+# .icn fica fora da barra de linguagens, como FriCAS/Singular/Maxima.
+*.icn text
