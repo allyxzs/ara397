@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar Icon (icont/iconx do Ubuntu)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y icont iconx
+          icont -V
+      - name: Testes
+        run: |
+          chmod +x bin/ara397
+          ./bin/ara397 --version
+          sh tests/testes.sh
+      - name: Gráfico determinístico
+        run: |
+          ./bin/ara397 grafico > assets/grafico.svg
+          git diff --exit-code assets/grafico.svg
