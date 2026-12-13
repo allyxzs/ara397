@@ -1,0 +1,35 @@
+#!/bin/sh
+# ARA 397 — Geometria integral em Icon.
+# Localiza o icont: $ICONT_BIN, ~/icon-ara397/root/usr/bin/icont
+# (.debs do Ubuntu extraidos sem instalacao global), ou icont do PATH.
+# Compila o nucleo num diretorio temporario e executa; nada fica
+# gravado na arvore do projeto.
+set -eu
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -n "${ICONT_BIN:-}" ]; then
+    ICONT=$ICONT_BIN
+elif [ -n "${HOME:-}" ] && [ -x "$HOME/icon-ara397/root/usr/bin/icont" ]; then
+    ICONT=$HOME/icon-ara397/root/usr/bin/icont
+elif [ -x /home/hatch/icon-ara397/root/usr/bin/icont ]; then
+    ICONT=/home/hatch/icon-ara397/root/usr/bin/icont
+else
+    ICONT=icont
+fi
+TMPBASE=${TMPDIR:-/tmp}
+TMP=$(mktemp -d "$TMPBASE/ara397.XXXXXX" 2>/dev/null) || TMP=""
+# /tmp pode aceitar o diretorio mas nao arquivos (disco cheio):
+# testar a escrita de verdade antes de compilar
+if [ -z "$TMP" ] || ! (head -c 65536 /dev/zero > "$TMP/.teste") 2>/dev/null; then
+    [ -n "$TMP" ] && rm -rf "$TMP"
+    TMP=$(mktemp -d "$DIR/.ara397-tmp.XXXXXX")
+fi
+rm -f "$TMP/.teste"
+trap 'rm -rf "$TMP"' EXIT INT TERM
+# o icont grava arquivos intermediarios em $TMPDIR: apontar para
+# o nosso diretorio temporario (funciona mesmo com /tmp cheio)
+(cd "$TMP" && TMPDIR=$TMP "$ICONT" -s -o "$TMP/ara397" "$DIR/src/ara397.icn")
+set +e
+"$TMP/ara397" "$@"
+CODIGO=$?
+set -e
+exit $CODIGO
