@@ -1,0 +1,698 @@
+# ARA 397 - Geometria integral em Icon.
+# Chapa radiografica em negatoscopio: cada projeção e uma reta,
+# cada reta vota na imagem. Nucleo matematico inteiro em Icon:
+# transformada de Radon, formula de Crofton, agulha de Buffon,
+# sinograma de dois pontos e retroprojeção filtrada (Ram-Lak).
+# Comentarios sem acento de proposito (fonte Icon classica, ASCII);
+# as saidas ao usuario levam acentos em UTF-8.
+
+global PI, ESTADO, QFBP, QPRONTO, PICO_V, PICO_X, PICO_Y
+global TT, TF
+
+# ---------- formatacao decimal fixa ----------
+procedure fmt(x, casas)
+   local sinal, escala, esc, ip, fp, s, i
+   escala := 1
+   every i := 1 to casas do escala := escala * 10
+   if x < 0 then { sinal := "-"; x := -x } else sinal := ""
+   esc := integer(x * escala + 0.5)
+   if esc = 0 then sinal := ""
+   ip := esc / escala
+   fp := esc % escala
+   s := string(fp)
+   while *s < casas do s := "0" || s
+   if casas = 0 then return sinal || ip
+   return sinal || ip || "." || s
+end
+
+procedure f6(x)
+   return fmt(x, 6)
+end
+procedure f4(x)
+   return fmt(x, 4)
+end
+procedure f2(x)
+   return fmt(x, 2)
+end
+procedure f1(x)
+   return fmt(x, 1)
+end
+
+# ---------- gerador deterministico (LCG) ----------
+procedure semear()
+   ESTADO := 397
+   return
+end
+procedure rnd()
+   ESTADO := (ESTADO * 1103515245 + 12345) % 2147483648
+   return ESTADO / 2147483648.0
+end
+
+# ---------- transformada de Radon ----------
+# Disco de raio R centrado na origem: a corda a distancia s do centro
+# mede 2*sqrt(R^2 - s^2), qualquer que seja o angulo theta.
+procedure radon_disco(s, r)
+   if abs(s) >= r then return 0.0
+   return 2 * sqrt(r * r - s * s)
+end
+
+# Disco de raio 1 centrado em (1,0): o centro projeta em s0 = cos(theta).
+procedure radon_deslocado(theta, s)
+   local d
+   d := s - cos(theta)
+   if abs(d) >= 1 then return 0.0
+   return 2 * sqrt(1 - d * d)
+end
+
+# Massa: integral em s de R(theta,s) ds = area do disco (pi*R^2),
+# por Simpson com n = 400 subintervalos em [-2,2].
+procedure massa_disco()
+   local n, h, i, soma, s
+   n := 400; h := 4.0 / n; soma := 0.0
+   every i := 0 to n do {
+      s := -2 + i * h
+      if i = 0 | i = n then soma +:= radon_disco(s, 2)
+      else if i % 2 = 1 then soma +:= 4 * radon_disco(s, 2)
+      else soma +:= 2 * radon_disco(s, 2)
+   }
+   return soma * h / 3
+end
+
+# Momento: integral de s*R ds do disco deslocado em theta = 0 vale
+# area * s_centro = pi * 1 (Simpson em [0,2]).
+procedure momento_deslocado()
+   local n, h, i, soma, s
+   n := 400; h := 2.0 / n; soma := 0.0
+   every i := 0 to n do {
+      s := i * h
+      if i = 0 | i = n then soma +:= s * radon_deslocado(0, s)
+      else if i % 2 = 1 then soma +:= 4 * s * radon_deslocado(0, s)
+      else soma +:= 2 * s * radon_deslocado(0, s)
+   }
+   return soma * h / 3
+end
+
+# ---------- Crofton: perímetro a partir das larguras ----------
+# Para convexo, P = integral_0^pi largura(theta) dtheta (Cauchy-Crofton).
+# largura(theta) = projeção maxima - minima na direcao (cos,sin).
+procedure largura(tipo, theta)
+   local c, sn, p1, p2, p3, mx, mn
+   c := cos(theta); sn := sin(theta)
+   if tipo = 1 then return 4.0
+   if tipo = 2 then return 3 * abs(c) + 2 * abs(sn)
+   if tipo = 3 then return 2 * sqrt(9 * c * c + 4 * sn * sn)
+   # triangulo equilatero de lado 2: (0,0), (2,0), (1,sqrt(3))
+   p1 := 0.0; p2 := 2 * c; p3 := c + sqrt(3) * sn
+   mx := p1; if p2 > mx then mx := p2; if p3 > mx then mx := p3
+   mn := p1; if p2 < mn then mn := p2; if p3 < mn then mn := p3
+   return mx - mn
+end
+
+procedure crofton(tipo, n)
+   local i, soma
+   soma := 0.0
+   every i := 0 to n - 1 do
+      soma +:= largura(tipo, (i + 0.5) * PI / n)
+   return soma * PI / n
+end
+
+# Perimetro da elipse a=3,b=2 por Ramanujan (referencia, nao exato).
+procedure ramanujan()
+   return PI * (3 * (3 + 2) - sqrt((3 * 3 + 2) * (3 + 3 * 2)))
+end
+
+# ---------- agulha de Buffon ----------
+# Agulha l=1, pauta d=2: P(cruzar) = 2l/(pi*d) = 1/pi.
+# Simulacao com LCG proprio (semente 397): distancia do centro a
+# linha mais proxima uniforme em [0,1], angulo em [0,pi/2].
+procedure buffon_acertos(n)
+   local i, acertos, dist, ang
+   semear(); acertos := 0
+   every i := 1 to n do {
+      dist := rnd() * 1.0
+      ang := rnd() * PI / 2
+      if dist <= 0.5 * sin(ang) then acertos +:= 1
+   }
+   return acertos
+end
+
+# ---------- sinograma e fantasma de dois pontos ----------
+# Ponto (x,y) projeta em s(theta) = x*cos(theta) + y*sin(theta):
+# no sinograma, cada ponto desenha uma senoide.
+procedure ponto_s(x, y, theta)
+   return x * cos(theta) + y * sin(theta)
+end
+
+# Fantasma: duas gaussianas. A projeção de Radon de uma gaussiana
+# isotropica de amplitude A e sigma e outra gaussiana em s:
+# R(theta,s) = A*sqrt(2*pi)*sigma*exp(-(s-s0)^2/(2*sigma^2)).
+procedure blob(a, sigma, cx, cy, theta, s)
+   local d
+   d := s - ponto_s(cx, cy, theta)
+   return a * sqrt(2 * PI) * sigma * exp(-d * d / (2 * sigma * sigma))
+end
+
+procedure phantom_r(theta, s)
+   return blob(1.0, 0.18, 0.6, 0.2, theta, s) +
+          blob(0.7, 0.25, -0.55, -0.35, theta, s)
+end
+
+# Massa do fantasma: integral de R em s = soma de A*2*pi*sigma^2.
+procedure massa_phantom()
+   return 1.0 * 2 * PI * 0.18 * 0.18 + 0.7 * 2 * PI * 0.25 * 0.25
+end
+
+# ---------- retroprojeção: simples e filtrada (Ram-Lak) ----------
+# M = 120 ângulos em [0,pi), s de -2 a 2 com passo ds = 0.04.
+# Nucleo Ram-Lak discreto: h(0)=1/(4 ds^2),
+# h(k) = -1/(pi^2 k^2 ds^2) para k impar, 0 para k par nao nulo.
+# q_theta = ds * (h * R_theta);  f(x) ~ (pi/M) * soma_theta q(x.u).
+procedure preparar_fbp()
+   local m, i, j, k, th, r, q, soma, h, ds
+   if QPRONTO = 1 then return
+   ds := 0.04
+   QFBP := list(120)
+   every m := 1 to 120 do {
+      th := (m - 1) * PI / 120
+      r := list(101)
+      every i := 1 to 101 do r[i] := phantom_r(th, -2 + (i - 1) * ds)
+      q := list(101)
+      every i := 1 to 101 do {
+         soma := 0.0
+         every j := 1 to 101 do {
+            k := i - j
+            if k = 0 then h := 1 / (4 * ds * ds)
+            else if k % 2 ~= 0 then h := -1 / (PI * PI * k * k * ds * ds)
+            else h := 0.0
+            soma +:= h * r[j]
+         }
+         q[i] := soma * ds
+      }
+      QFBP[m] := q
+   }
+   QPRONTO := 1
+   return
+end
+
+procedure interp_q(q, s)
+   local pos, i, frac
+   pos := (s + 2) / 0.04
+   if pos < 0 then return 0.0
+   i := integer(pos)
+   if i >= 100 then return 0.0
+   frac := pos - i
+   return q[i + 1] * (1 - frac) + q[i + 2] * frac
+end
+
+procedure reconstruir(x, y)
+   local m, th, soma
+   preparar_fbp()
+   soma := 0.0
+   every m := 1 to 120 do {
+      th := (m - 1) * PI / 120
+      soma +:= interp_q(QFBP[m], ponto_s(x, y, th))
+   }
+   return PI / 120 * soma
+end
+
+# Retroprojeção simples (sem filtro): media das projeções, borrada.
+procedure simples(x, y)
+   local m, soma
+   soma := 0.0
+   every m := 0 to 119 do
+      soma +:= phantom_r(m * PI / 120, ponto_s(x, y, m * PI / 120))
+   return soma / 120
+end
+
+# Pico da reconstrucao filtrada numa grade de passo 0.08 em [-1.6,1.6]^2.
+procedure pico_grade()
+   local ix, iy, x, y, v
+   PICO_V := -1e9; PICO_X := 0.0; PICO_Y := 0.0
+   every ix := -20 to 20 do every iy := -20 to 20 do {
+      x := ix * 0.08; y := iy * 0.08
+      v := reconstruir(x, y)
+      if v > PICO_V then { PICO_V := v; PICO_X := x; PICO_Y := y }
+   }
+   return
+end
+
+# ---------- blocos de texto ----------
+procedure bloco_radon()
+   local t
+   t := "CHAPA 1 — Transformada de Radon: integrar sobre retas\n"
+   t ||:= "Disco de raio 2 centrado na origem, R(theta,s) = 2*sqrt(4-s^2):\n"
+   t ||:= "  s=0.00  corda " || f6(radon_disco(0, 2)) || " (diâmetro)\n"
+   t ||:= "  s=1.00  corda " || f6(radon_disco(1, 2)) || "\n"
+   t ||:= "  s=1.50  corda " || f6(radon_disco(1.5, 2)) || "\n"
+   t ||:= "  s=2.00  corda " || f6(radon_disco(2, 2)) || " (tangente)\n"
+   t ||:= "  s=2.50  corda " || f6(radon_disco(2.5, 2)) || " (a reta erra o disco)\n"
+   t ||:= "O perfil não depende de theta: o disco é o mesmo de todo ângulo.\n"
+   t ||:= "Disco de raio 1 em (1,0): o centro projeta em s0=cos(theta):\n"
+   t ||:= "  theta=0 graus: s0=" || f6(cos(0)) ||
+          "  theta=60: s0=" || f6(cos(PI / 3)) ||
+          "  theta=90: s0=" || f6(cos(PI / 2)) || "\n"
+   t ||:= "Massa (Simpson): integral de R ds = " || f6(massa_disco()) ||
+          "  (area pi*4 = " || f6(4 * PI) || ")\n"
+   t ||:= "Momento do disco deslocado: integral de s*R ds = " ||
+          f6(momento_deslocado()) || "  (area*s_centro = pi = " ||
+          f6(PI) || ")"
+   return t
+end
+
+procedure bloco_crofton()
+   local t, ac
+   ac := buffon_acertos(20000)
+   t := "CHAPA 2 — Crofton: o perímetro, contado por retas\n"
+   t ||:= "Para convexo, P = integral_0^pi largura(theta) dtheta\n"
+   t ||:= "  (equivale a (1/4) integral n(theta,p) dp dtheta: cada reta\n"
+   t ||:= "   que cruza o convexo conta 2 interseções).\n"
+   t ||:= "Círculo raio 2:  Crofton " || f6(crofton(1, 720)) ||
+          "  exato 4*pi = " || f6(4 * PI) || "\n"
+   t ||:= "Retângulo 3x2:   Crofton " || f6(crofton(2, 720)) ||
+          "  exato 10\n"
+   t ||:= "Elipse a=3,b=2:  Crofton " || f6(crofton(3, 720)) ||
+          "  Ramanujan " || f6(ramanujan()) || "\n"
+   t ||:= "Triângulo equilátero lado 2: Crofton " || f6(crofton(4, 720)) ||
+          "  exato 6\n"
+   t ||:= "Agulha de Buffon (l=1, pauta d=2): P(cruzar)=1/pi=" ||
+          f6(1 / PI) || "\n"
+   t ||:= "  simulação 20000 agulhas (semente 397): " || ac ||
+          " cruzamentos, frequência " || f6(ac / 20000.0) ||
+          ", pi estimado " || f6(20000.0 / ac)
+   return t
+end
+
+procedure bloco_sinograma()
+   local t
+   t := "CHAPA 3 — Sinograma: cada ponto desenha uma senoide\n"
+   t ||:= "Ponto (x,y) projeta em s(theta)=x*cos(theta)+y*sin(theta).\n"
+   t ||:= "Dois pontos do fantasma: A(0.60,0.20) e B(-0.55,-0.35):\n"
+   t ||:= "  theta=0 graus:  s_A=" || f6(ponto_s(0.6, 0.2, 0)) ||
+          "  s_B=" || f6(ponto_s(-0.55, -0.35, 0)) || "\n"
+   t ||:= "  theta=45 graus: s_A=" || f6(ponto_s(0.6, 0.2, PI / 4)) ||
+          "  s_B=" || f6(ponto_s(-0.55, -0.35, PI / 4)) || "\n"
+   t ||:= "  theta=90 graus: s_A=" || f6(ponto_s(0.6, 0.2, PI / 2)) ||
+          "  s_B=" || f6(ponto_s(-0.55, -0.35, PI / 2)) || "\n"
+   t ||:= "Fantasma gaussiano (A=1,sigma=0.18 e A=0.7,sigma=0.25):\n"
+   t ||:= "  R(0 graus, s=0.60) = " || f6(phantom_r(0, 0.6)) || "\n"
+   t ||:= "  R(90 graus, s=0.20) = " || f6(phantom_r(PI / 2, 0.2)) || "\n"
+   t ||:= "  massa total integral de R ds = " || f6(massa_phantom()) ||
+          " (a mesma em todo theta)"
+   return t
+end
+
+procedure bloco_tomografia()
+   local t
+   pico_grade()
+   t := "CHAPA 4 — Tomografia: retroprojeção filtrada (Ram-Lak)\n"
+   t ||:= "120 ângulos, s em [-2,2] passo 0.04, núcleo Ram-Lak discreto.\n"
+   t ||:= "Retroprojeção simples (sem filtro, borrada ~1/r):\n"
+   t ||:= "  centro A(0.60,0.20): " || f6(simples(0.6, 0.2)) ||
+          "  centro B(-0.55,-0.35): " || f6(simples(-0.55, -0.35)) ||
+          "  origem: " || f6(simples(0, 0)) || "\n"
+   t ||:= "Retroprojeção filtrada (amplitudes verdadeiras 1.0 e 0.7):\n"
+   t ||:= "  centro A: " || f6(reconstruir(0.6, 0.2)) ||
+          "  centro B: " || f6(reconstruir(-0.55, -0.35)) || "\n"
+   t ||:= "  origem (fundo): " || f6(reconstruir(0, 0)) ||
+          "  longe (1.20,0.80): " || f6(reconstruir(1.2, 0.8)) || "\n"
+   t ||:= "Pico na grade (passo 0.08): " || f6(PICO_V) || " em (" ||
+          f2(PICO_X) || "," || f2(PICO_Y) ||
+          "), junto do ponto A(0.60,0.20).\n"
+   t ||:= "O filtro rampa desfaz o borrão: e assim que a tomografia vê."
+   return t
+end
+
+procedure texto_demo()
+   local t
+   t := "ARA 397 — Geometria integral em Icon\n"
+   t ||:= "Ver por dentro, reta a reta\n\n"
+   t ||:= bloco_radon() || "\n\n"
+   t ||:= bloco_crofton() || "\n\n"
+   t ||:= bloco_sinograma() || "\n\n"
+   t ||:= bloco_tomografia()
+   return t
+end
+
+procedure texto_ajuda()
+   local t
+   t := "ARA 397 — Geometria integral em Icon\n"
+   t ||:= "Uso: ./bin/ara397 <comando> [argumento]\n"
+   t ||:= "  --version      ARA 397 1.0.0\n"
+   t ||:= "  demo           demonstração determinística completa\n"
+   t ||:= "  radon [s]      cordas do disco (s opcional, -3 a 3)\n"
+   t ||:= "  crofton        perímetros por Crofton e agulha de Buffon\n"
+   t ||:= "  sinograma      senoides dos dois pontos do fantasma\n"
+   t ||:= "  tomografia     retroprojeção simples e filtrada (Ram-Lak)\n"
+   t ||:= "  buffon [n]     simulação de Buffon com n agulhas\n"
+   t ||:= "  grafico        SVG: perfil de Radon e sinograma (stdout)\n"
+   t ||:= "  pagina         página HTML da chapa (stdout)\n"
+   t ||:= "  api <rota> [n] JSON: resumo, radon, crofton, sinograma,\n"
+   t ||:= "                 tomografia, buffon\n"
+   t ||:= "  testes         verificações internas em Icon\n"
+   t ||:= "  ajuda          esta ajuda"
+   return t
+end
+
+# ---------- grafico SVG (gerado pelo nucleo) ----------
+# Chapa preta: à esquerda o perfil de Radon do disco, a direita o
+# sinograma (duas senoides). Branco chapado, sem gradiente.
+procedure grafico_svg()
+   local t, i, s, x, y, th
+   t := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+   t ||:= "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"820\" " ||
+          "height=\"460\" viewBox=\"0 0 820 460\">"
+   t ||:= "<rect width=\"820\" height=\"460\" fill=\"#0a0a0a\"/>"
+   t ||:= "<rect x=\"14\" y=\"14\" width=\"792\" height=\"432\" fill=\"none\" " ||
+          "stroke=\"#e8e8e8\" stroke-width=\"2\"/>"
+   t ||:= "<text x=\"410\" y=\"52\" text-anchor=\"middle\" " ||
+          "font-family=\"monospace\" font-size=\"24\" fill=\"#f5f5f5\">" ||
+          "Radon e sinograma</text>"
+   t ||:= "<text x=\"410\" y=\"78\" text-anchor=\"middle\" " ||
+          "font-family=\"monospace\" font-size=\"14\" fill=\"#bdbdbd\">" ||
+          "esquerda: corda do disco raio 2 - direita: s(theta) dos " ||
+          "dois pontos</text>"
+   # painel esquerdo: s em [-2.4,2.4] -> x em [60,380]; R em [0,4.4] -> y
+   t ||:= "<line x1=\"60\" y1=\"380\" x2=\"380\" y2=\"380\" " ||
+          "stroke=\"#e8e8e8\" stroke-width=\"1\"/>"
+   t ||:= "<polyline fill=\"none\" stroke=\"#f5f5f5\" stroke-width=\"3\" points=\""
+   every i := 0 to 96 do {
+      s := -2.4 + i * 0.05
+      x := 60 + (s + 2.4) / 4.8 * 320
+      y := 380 - radon_disco(s, 2) / 4.4 * 260
+      t ||:= f1(x) || "," || f1(y) || " "
+   }
+   t ||:= "\"/>"
+   t ||:= "<text x=\"220\" y=\"410\" text-anchor=\"middle\" " ||
+          "font-family=\"monospace\" font-size=\"14\" fill=\"#bdbdbd\">" ||
+          "R(s) = 2*sqrt(4-s^2), pico 4 em s=0</text>"
+   # painel direito: theta em [0,pi] -> x em [450,770]; s em [-1,1] -> y
+   t ||:= "<line x1=\"450\" y1=\"250\" x2=\"770\" y2=\"250\" " ||
+          "stroke=\"#666666\" stroke-width=\"1\"/>"
+   t ||:= "<polyline fill=\"none\" stroke=\"#f5f5f5\" stroke-width=\"3\" points=\""
+   every i := 0 to 90 do {
+      th := i * PI / 90
+      x := 450 + i / 90.0 * 320
+      y := 250 - ponto_s(0.6, 0.2, th) * 130
+      t ||:= f1(x) || "," || f1(y) || " "
+   }
+   t ||:= "\"/>"
+   t ||:= "<polyline fill=\"none\" stroke=\"#9e9e9e\" stroke-width=\"3\" points=\""
+   every i := 0 to 90 do {
+      th := i * PI / 90
+      x := 450 + i / 90.0 * 320
+      y := 250 - ponto_s(-0.55, -0.35, th) * 130
+      t ||:= f1(x) || "," || f1(y) || " "
+   }
+   t ||:= "\"/>"
+   t ||:= "<text x=\"610\" y=\"410\" text-anchor=\"middle\" " ||
+          "font-family=\"monospace\" font-size=\"14\" fill=\"#bdbdbd\">" ||
+          "senoides de A(0.60,0.20) e B(-0.55,-0.35)</text>"
+   t ||:= "</svg>"
+   return t
+end
+
+# ---------- página HTML: chapa em negatoscopio ----------
+procedure pagina_html()
+   local t, ac
+   ac := buffon_acertos(20000)
+   pico_grade()
+   t := "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n"
+   t ||:= "<meta charset=\"utf-8\">\n"
+   t ||:= "<title>ARA 397 — Geometria integral</title>\n"
+   t ||:= "<style>\n"
+   t ||:= "body{background:#2b2b2b;margin:0;padding:28px;" ||
+          "font-family:monospace;color:#f5f5f5}\n"
+   t ||:= ".chapa{background:#0a0a0a;border:6px solid #d9d9d9;" ||
+          "max-width:860px;margin:0 auto;padding:28px 36px}\n"
+   t ||:= "h1{font-size:34px;letter-spacing:3px;margin:6px 0}\n"
+   t ||:= ".slogan{color:#bdbdbd;font-size:17px;margin-bottom:18px}\n"
+   t ||:= ".rotulo{color:#0a0a0a;background:#d9d9d9;display:inline-block;" ||
+          "padding:3px 10px;font-size:13px;letter-spacing:2px}\n"
+   t ||:= "table{border-collapse:collapse;width:100%;margin:14px 0}\n"
+   t ||:= "td,th{border:1px solid #555;padding:7px 10px;text-align:left}\n"
+   t ||:= "th{color:#bdbdbd;font-weight:normal;letter-spacing:1px}\n"
+   t ||:= "a{color:#f5f5f5}\n"
+   t ||:= "</style>\n</head>\n<body>\n<div class=\"chapa\">\n"
+   t ||:= "<span class=\"rotulo\">NEGATOSCÓPIO · CHAPA 397</span>\n"
+   # ossos: coluna e costelas em branco chapado
+   t ||:= "<svg width=\"220\" height=\"150\" viewBox=\"0 0 220 150\">"
+   t ||:= "<rect x=\"102\" y=\"8\" width=\"16\" height=\"134\" fill=\"#f5f5f5\"/>"
+   t ||:= "<path d=\"M102 34 Q50 44 34 84\" fill=\"none\" " ||
+          "stroke=\"#f5f5f5\" stroke-width=\"9\"/>"
+   t ||:= "<path d=\"M118 34 Q170 44 186 84\" fill=\"none\" " ||
+          "stroke=\"#f5f5f5\" stroke-width=\"9\"/>"
+   t ||:= "<path d=\"M102 62 Q56 72 44 108\" fill=\"none\" " ||
+          "stroke=\"#e0e0e0\" stroke-width=\"9\"/>"
+   t ||:= "<path d=\"M118 62 Q164 72 176 108\" fill=\"none\" " ||
+          "stroke=\"#e0e0e0\" stroke-width=\"9\"/>"
+   t ||:= "<path d=\"M102 90 Q64 100 56 130\" fill=\"none\" " ||
+          "stroke=\"#c9c9c9\" stroke-width=\"9\"/>"
+   t ||:= "<path d=\"M118 90 Q156 100 164 130\" fill=\"none\" " ||
+          "stroke=\"#c9c9c9\" stroke-width=\"9\"/>"
+   t ||:= "</svg>\n"
+   t ||:= "<h1>ARA 397</h1>\n"
+   t ||:= "<div class=\"slogan\">Geometria integral — ver por dentro, " ||
+          "reta a reta</div>\n"
+   t ||:= "<table>\n<tr><th>exame</th><th>resultado</th></tr>\n"
+   t ||:= "<tr><td>Corda do disco raio 2 em s=1</td><td>" ||
+          f6(radon_disco(1, 2)) || "</td></tr>\n"
+   t ||:= "<tr><td>Massa integral de R ds (area)</td><td>" ||
+          f6(massa_disco()) || "</td></tr>\n"
+   t ||:= "<tr><td>Crofton retângulo 3x2</td><td>" ||
+          f6(crofton(2, 720)) || "</td></tr>\n"
+   t ||:= "<tr><td>Crofton elipse a=3,b=2</td><td>" ||
+          f6(crofton(3, 720)) || "</td></tr>\n"
+   t ||:= "<tr><td>Buffon 20000 agulhas, pi estimado</td><td>" ||
+          f6(20000.0 / ac) || "</td></tr>\n"
+   t ||:= "<tr><td>FBP no centro A (verdadeiro 1.0)</td><td>" ||
+          f6(reconstruir(0.6, 0.2)) || "</td></tr>\n"
+   t ||:= "<tr><td>FBP no centro B (verdadeiro 0.7)</td><td>" ||
+          f6(reconstruir(-0.55, -0.35)) || "</td></tr>\n"
+   t ||:= "<tr><td>Pico da grade</td><td>" || f6(PICO_V) || " em (" ||
+          f2(PICO_X) || "," || f2(PICO_Y) || ")</td></tr>\n"
+   t ||:= "</table>\n"
+   t ||:= "<p>API: <a href=\"/api/resumo\">/api/resumo</a> · " ||
+          "<a href=\"/api/radon\">/api/radon</a> · " ||
+          "<a href=\"/api/crofton\">/api/crofton</a> · " ||
+          "<a href=\"/api/sinograma\">/api/sinograma</a> · " ||
+          "<a href=\"/api/tomografia\">/api/tomografia</a> · " ||
+          "<a href=\"/api/buffon?n=20000\">/api/buffon?n=20000</a></p>\n"
+   t ||:= "</div>\n</body>\n</html>"
+   return t
+end
+
+# ---------- API JSON ----------
+procedure api_json(rota, n)
+   local ac
+   if rota == "resumo" then
+      return "{\"ara\":397,\"tema\":\"geometria integral\"," ||
+             "\"linguagem\":\"Icon\",\"porta\":3970," ||
+             "\"slogan\":\"Ver por dentro, reta a reta\"}"
+   if rota == "radon" then
+      return "{\"disco_raio\":2,\"corda_s0\":" || f6(radon_disco(0, 2)) ||
+             ",\"corda_s1\":" || f6(radon_disco(1, 2)) ||
+             ",\"corda_s15\":" || f6(radon_disco(1.5, 2)) ||
+             ",\"massa_simpson\":" || f6(massa_disco()) ||
+             ",\"area\":" || f6(4 * PI) ||
+             ",\"momento_deslocado\":" || f6(momento_deslocado()) || "}"
+   if rota == "crofton" then
+      return "{\"circulo_r2\":" || f6(crofton(1, 720)) ||
+             ",\"retangulo_3x2\":" || f6(crofton(2, 720)) ||
+             ",\"elipse_3_2\":" || f6(crofton(3, 720)) ||
+             ",\"triangulo_lado2\":" || f6(crofton(4, 720)) || "}"
+   if rota == "sinograma" then
+      return "{\"s_a_0\":" || f6(ponto_s(0.6, 0.2, 0)) ||
+             ",\"s_b_0\":" || f6(ponto_s(-0.55, -0.35, 0)) ||
+             ",\"s_a_45\":" || f6(ponto_s(0.6, 0.2, PI / 4)) ||
+             ",\"s_b_45\":" || f6(ponto_s(-0.55, -0.35, PI / 4)) ||
+             ",\"s_a_90\":" || f6(ponto_s(0.6, 0.2, PI / 2)) ||
+             ",\"s_b_90\":" || f6(ponto_s(-0.55, -0.35, PI / 2)) ||
+             ",\"massa_phantom\":" || f6(massa_phantom()) || "}"
+   if rota == "tomografia" then {
+      pico_grade()
+      return "{\"simples_a\":" || f6(simples(0.6, 0.2)) ||
+             ",\"simples_b\":" || f6(simples(-0.55, -0.35)) ||
+             ",\"fbp_a\":" || f6(reconstruir(0.6, 0.2)) ||
+             ",\"fbp_b\":" || f6(reconstruir(-0.55, -0.35)) ||
+             ",\"fbp_origem\":" || f6(reconstruir(0, 0)) ||
+             ",\"pico\":" || f6(PICO_V) ||
+             ",\"pico_x\":" || f2(PICO_X) ||
+             ",\"pico_y\":" || f2(PICO_Y) || "}"
+   }
+   if rota == "buffon" then {
+      ac := buffon_acertos(n)
+      return "{\"n\":" || n || ",\"acertos\":" || ac ||
+             ",\"frequencia\":" || f6(ac / (n * 1.0)) ||
+             ",\"teorico\":" || f6(1 / PI) ||
+             ",\"pi_estimado\":" || f6(n * 1.0 / ac) || "}"
+   }
+   return "{\"erro\":\"rota desconhecida\"}"
+end
+
+# ---------- testes internos ----------
+procedure ok(cond, nome)
+   TT +:= 1
+   if cond = 0 then { TF +:= 1; write("FALHOU: ", nome) }
+   return
+end
+
+procedure aprox(a, b, tol, nome)
+   if abs(a - b) <= tol then ok(1, nome) else ok(0, nome)
+   return
+end
+
+procedure contem(s, trecho, nome)
+   if find(trecho, s) then ok(1, nome) else ok(0, nome)
+   return
+end
+
+procedure rodar_testes()
+   local ac, g, p, d
+   TT := 0; TF := 0
+   # formatacao
+   contem(f6(PI), "3.141593", "f6 pi")
+   contem(f6(-0.5), "-0.500000", "f6 negativo")
+   contem(f6(0), "0.000000", "f6 zero")
+   contem(f2(0.64), "0.64", "f2")
+   contem(f6(-0.0000001), "0.000000", "f6 sem menos zero")
+   # Radon do disco
+   aprox(radon_disco(0, 2), 4.0, 1e-9, "corda s=0")
+   aprox(radon_disco(1, 2), 3.464102, 1e-6, "corda s=1")
+   aprox(radon_disco(1.5, 2), 2.645751, 1e-6, "corda s=1.5")
+   aprox(radon_disco(2, 2), 0.0, 1e-12, "corda tangente")
+   aprox(radon_disco(2.5, 2), 0.0, 1e-12, "corda fora")
+   aprox(radon_disco(-1, 2), radon_disco(1, 2), 1e-12, "corda simetrica")
+   aprox(radon_disco(0, 1), 2.0, 1e-9, "corda raio 1")
+   aprox(radon_deslocado(0, 1), 2.0, 1e-9, "deslocado centro theta0")
+   aprox(radon_deslocado(PI / 3, 0.5), 2.0, 1e-9, "deslocado centro 60")
+   aprox(radon_deslocado(PI / 2, 0), 2.0, 1e-9, "deslocado centro 90")
+   aprox(radon_deslocado(0, 2.5), 0.0, 1e-12, "deslocado fora")
+   aprox(massa_disco(), 12.565721, 1e-6, "massa Simpson")
+   aprox(massa_disco(), 4 * PI, 1e-3, "massa perto da area")
+   aprox(momento_deslocado(), 3.141430, 1e-6, "momento Simpson")
+   aprox(momento_deslocado(), PI, 1e-3, "momento perto de pi")
+   # Crofton
+   aprox(largura(1, 0.7), 4.0, 1e-12, "largura circulo")
+   aprox(largura(2, 0), 3.0, 1e-9, "largura retangulo 0")
+   aprox(largura(2, PI / 2), 2.0, 1e-9, "largura retangulo 90")
+   aprox(largura(3, 0), 6.0, 1e-9, "largura elipse 0")
+   aprox(largura(3, PI / 2), 4.0, 1e-9, "largura elipse 90")
+   aprox(crofton(1, 720), 12.566371, 1e-6, "crofton circulo")
+   aprox(crofton(2, 720), 10.000008, 1e-6, "crofton retangulo")
+   aprox(crofton(3, 720), 15.865440, 1e-6, "crofton elipse")
+   aprox(crofton(4, 720), 6.000005, 1e-6, "crofton triangulo")
+   aprox(ramanujan(), 15.865438, 1e-6, "ramanujan")
+   aprox(crofton(3, 720), ramanujan(), 1e-4, "crofton x ramanujan")
+   # Buffon
+   ac := buffon_acertos(20000)
+   ok(ac = 6361, "buffon acertos 20000")
+   aprox(ac / 20000.0, 0.318050, 1e-9, "buffon frequência")
+   aprox(1 / PI, 0.318310, 1e-6, "buffon teórico")
+   aprox(20000.0 / ac, 3.144160, 1e-6, "buffon pi estimado")
+   ok(buffon_acertos(20000) = ac, "buffon deterministico")
+   # sinograma
+   aprox(ponto_s(0.6, 0.2, 0), 0.6, 1e-12, "sA 0")
+   aprox(ponto_s(-0.55, -0.35, 0), -0.55, 1e-12, "sB 0")
+   aprox(ponto_s(0.6, 0.2, PI / 4), 0.565685, 1e-6, "sA 45")
+   aprox(ponto_s(-0.55, -0.35, PI / 4), -0.636396, 1e-6, "sB 45")
+   aprox(ponto_s(0.6, 0.2, PI / 2), 0.2, 1e-9, "sA 90")
+   aprox(ponto_s(-0.55, -0.35, PI / 2), -0.35, 1e-9, "sB 90")
+   aprox(phantom_r(0, 0.6), 0.451204, 1e-6, "phantom R 0")
+   aprox(phantom_r(PI / 2, 0.2), 0.490199, 1e-6, "phantom R 90")
+   aprox(massa_phantom(), 0.478465, 1e-6, "massa phantom")
+   ok(phantom_r(0, 0.6) > phantom_r(0, 1.5), "phantom decai")
+   # retroprojeção
+   aprox(simples(0.6, 0.2), 0.521293, 1e-6, "simples A")
+   aprox(simples(-0.55, -0.35), 0.490025, 1e-6, "simples B")
+   aprox(simples(0, 0), 0.257254, 1e-6, "simples origem")
+   aprox(reconstruir(0.6, 0.2), 0.991613, 1e-6, "fbp A")
+   aprox(reconstruir(-0.55, -0.35), 0.697097, 1e-6, "fbp B")
+   aprox(reconstruir(0, 0), 0.025447, 1e-6, "fbp origem")
+   aprox(reconstruir(1.2, 0.8), -0.000034, 1e-6, "fbp longe")
+   ok(reconstruir(0.6, 0.2) > 0.95, "fbp A perto de 1")
+   ok(reconstruir(-0.55, -0.35) > 0.65, "fbp B perto de 0.7")
+   ok(reconstruir(0, 0) < simples(0, 0) / 5, "filtro limpa o fundo")
+   pico_grade()
+   aprox(PICO_V, 0.944800, 1e-6, "pico valor")
+   aprox(PICO_X, 0.64, 1e-9, "pico x")
+   aprox(PICO_Y, 0.24, 1e-9, "pico y")
+   # saidas
+   d := texto_demo()
+   contem(d, "CHAPA 1", "demo chapa 1")
+   contem(d, "CHAPA 4", "demo chapa 4")
+   contem(d, "3.464102", "demo corda")
+   contem(d, "6361 cruzamentos", "demo buffon")
+   contem(d, "0.991613", "demo fbp")
+   g := grafico_svg()
+   contem(g, "<svg", "grafico svg")
+   contem(g, "Radon e sinograma", "grafico titulo")
+   contem(g, "polyline", "grafico polilinha")
+   p := pagina_html()
+   contem(p, "NEGATOSCÓPIO", "pagina rotulo")
+   contem(p, "ARA 397", "pagina titulo")
+   contem(p, "/api/tomografia", "pagina api")
+   contem(api_json("resumo", 20000), "\"linguagem\":\"Icon\"", "api resumo")
+   contem(api_json("radon", 20000), "\"corda_s1\":3.464102", "api radon")
+   contem(api_json("crofton", 20000), "\"retangulo_3x2\":10.000008",
+          "api crofton")
+   contem(api_json("sinograma", 20000), "\"s_a_45\":0.565685",
+          "api sinograma")
+   contem(api_json("tomografia", 20000), "\"fbp_a\":0.991613",
+          "api tomografia")
+   contem(api_json("buffon", 20000), "\"acertos\":6361", "api buffon")
+   contem(texto_ajuda(), "grafico", "ajuda")
+   write("Testes Icon: ", TT - TF, "/", TT, " passaram")
+   if TF > 0 then exit(1)
+   return
+end
+
+# ---------- entrada ----------
+procedure main(args)
+   local cmd, n, s, ac
+   PI := 4 * atan(1)
+   QPRONTO := 0
+   if *args = 0 then { write(texto_ajuda()); return }
+   cmd := args[1]
+   if cmd == "--version" then write("ARA 397 1.0.0")
+   else if cmd == "demo" then write(texto_demo())
+   else if cmd == "radon" then {
+      if *args >= 2 then {
+         s := real(args[2])
+         if s < -3 | s > 3 then {
+            write("erro: s deve estar entre -3 e 3"); exit(2)
+         }
+         write("Disco raio 2, s=", f2(s), ": corda R=",
+               f6(radon_disco(s, 2)))
+      } else write(bloco_radon())
+   }
+   else if cmd == "crofton" then write(bloco_crofton())
+   else if cmd == "sinograma" then write(bloco_sinograma())
+   else if cmd == "tomografia" then write(bloco_tomografia())
+   else if cmd == "buffon" then {
+      n := 20000
+      if *args >= 2 then n := integer(args[2])
+      if n < 100 | n > 200000 then {
+         write("erro: n deve ser inteiro entre 100 e 200000"); exit(2)
+      }
+      ac := buffon_acertos(n)
+      write("Buffon: ", n, " agulhas, ", ac, " cruzamentos, frequência ",
+            f6(ac / (n * 1.0)), " (teórico ", f6(1 / PI),
+            "), pi estimado ", f6(n * 1.0 / ac))
+   }
+   else if cmd == "grafico" then write(grafico_svg())
+   else if cmd == "pagina" then write(pagina_html())
+   else if cmd == "api" then {
+      if *args < 2 then { write("{\"erro\":\"rota ausente\"}"); exit(2) }
+      n := 20000
+      if *args >= 3 then n := integer(args[3])
+      if n < 100 | n > 200000 then {
+         write("{\"erro\":\"n deve ser inteiro entre 100 e 200000\"}")
+         exit(2)
+      }
+      write(api_json(args[2], n))
+   }
+   else if cmd == "testes" then rodar_testes()
+   else if cmd == "ajuda" then write(texto_ajuda())
+   else { write("comando desconhecido: ", cmd); write(texto_ajuda()); exit(2) }
+   return
+end
